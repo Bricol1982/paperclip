@@ -133,6 +133,22 @@ describe("run liveness classifier", () => {
     expect(classification.actionability).toBe("blocked_external");
   });
 
+  it("classifies explicit final blocked dispositions as blocked", () => {
+    const classification = classifyRunLiveness({
+      ...baseInput,
+      resultJson: {
+        summary: [
+          "Disposition finale: blocked",
+          "Raison: scope insuffisant pour coder sans hypothese.",
+          "Elements manquants: criteres d'acceptation, tests attendus, reviewer.",
+        ].join("\n"),
+      },
+    });
+
+    expect(classification.livenessState).toBe("blocked");
+    expect(classification.livenessReason).toBe("Run output declared a concrete blocker");
+  });
+
   it("treats PAP-2000-style validation output as runnable follow-up, not an external blocker", () => {
     const classification = classifyRunLiveness({
       ...baseInput,

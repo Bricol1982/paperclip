@@ -71,6 +71,7 @@ import { secretService } from "./secrets.js";
 import { resolveDefaultAgentWorkspaceDir, resolveManagedProjectWorkspaceDir } from "../home-paths.js";
 import {
   buildHeartbeatRunIssueComment,
+  declaresFinalBlockedDisposition,
   HEARTBEAT_RUN_RESULT_OUTPUT_MAX_CHARS,
   HEARTBEAT_RUN_RESULT_SUMMARY_MAX_CHARS,
   HEARTBEAT_RUN_SAFE_RESULT_JSON_MAX_BYTES,
@@ -4195,6 +4196,78 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
     );
   }
 
+  async function applyFinalBlockedDispositionFromRun(
+    run: typeof heartbeatRuns.$inferSelect,
+    agent: typeof agents.$inferSelect,
+  ) {
+    if (run.status !== "succeeded") return null;
+    if ((run.livenessState as RunLivenessState | null) !== "blocked") return null;
+
+    const resultJson = parseObject(run.resultJson);
+    if (!declaresFinalBlockedDisposition(resultJson)) return null;
+
+    const context = parseObject(run.contextSnapshot);
+    const issueId = readNonEmptyString(context.issueId) ?? readNonEmptyString(context.taskId);
+    if (!issueId) return null;
+
+    const existingRunComment = await findRunIssueComment(run.id, run.companyId, issueId);
+    if (!existingRunComment) return null;
+
+    const issue = await db
+      .select({
+        id: issues.id,
+        companyId: issues.companyId,
+        identifier: issues.identifier,
+        status: issues.status,
+        assigneeAgentId: issues.assigneeAgentId,
+        assigneeUserId: issues.assigneeUserId,
+      })
+      .from(issues)
+      .where(and(eq(issues.id, issueId), eq(issues.companyId, run.companyId)))
+      .then((rows) => rows[0] ?? null);
+
+    if (!issue) return null;
+    if (issue.status !== "in_progress") return null;
+    if (issue.assigneeAgentId !== agent.id || issue.assigneeUserId) return null;
+
+    const updated = await issuesSvc.update(issue.id, {
+      status: "blocked",
+      actorAgentId: agent.id,
+    });
+    if (!updated) return null;
+
+    await logActivity(db, {
+      companyId: run.companyId,
+      actorType: "system",
+      actorId: "heartbeat",
+      agentId: agent.id,
+      runId: run.id,
+      action: "issue.updated",
+      entityType: "issue",
+      entityId: issue.id,
+      details: {
+        status: "blocked",
+        previousStatus: issue.status,
+        source: "final_blocked_disposition",
+        identifier: updated.identifier ?? issue.identifier,
+        runLivenessState: run.livenessState,
+      },
+    });
+
+    await appendRunEvent(run, await nextRunEventSeq(run.id), {
+      eventType: "lifecycle",
+      stream: "system",
+      level: "info",
+      message: "issue marked blocked from final disposition",
+      payload: {
+        issueId: issue.id,
+        identifier: updated.identifier ?? issue.identifier,
+      },
+    });
+
+    return updated;
+  }
+
   async function handleSuccessfulRunHandoff(run: typeof heartbeatRuns.$inferSelect, agent: typeof agents.$inferSelect) {
     if (run.status !== "succeeded") return;
     const context = parseObject(run.contextSnapshot);
@@ -8115,6 +8188,14 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
               `[paperclip] Failed to post run summary comment: ${err instanceof Error ? err.message : String(err)}\n`,
             );
           }
+        }
+        try {
+          await applyFinalBlockedDispositionFromRun(livenessRun, agent);
+        } catch (err) {
+          await onLog(
+            "stderr",
+            `[paperclip] Failed to apply final blocked disposition: ${err instanceof Error ? err.message : String(err)}\n`,
+          );
         }
         if (outcome === "failed" && isMaxTurnExhaustionRun(livenessRun)) {
           const policy = parseMaxTurnContinuationPolicy(agent);

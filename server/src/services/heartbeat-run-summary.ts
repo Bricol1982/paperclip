@@ -2,6 +2,8 @@ export const HEARTBEAT_RUN_RESULT_SUMMARY_MAX_CHARS = 500;
 export const HEARTBEAT_RUN_RESULT_OUTPUT_MAX_CHARS = 4_096;
 export const HEARTBEAT_RUN_SAFE_RESULT_JSON_MAX_BYTES = 64 * 1024;
 
+const FINAL_BLOCKED_DISPOSITION_RE = /^\s*(?:disposition finale|final disposition)\s*:\s*`?blocked`?\b/im;
+
 function truncateSummaryText(value: unknown, maxLength = HEARTBEAT_RUN_RESULT_SUMMARY_MAX_CHARS) {
   if (typeof value !== "string") return null;
   return value.length > maxLength ? value.slice(0, maxLength) : value;
@@ -105,4 +107,17 @@ export function buildHeartbeatRunIssueComment(
     ?? readCommentText(resultJson.message)
     ?? null
   );
+}
+
+export function declaresFinalBlockedDisposition(
+  resultJson: Record<string, unknown> | null | undefined,
+): boolean {
+  if (!resultJson || typeof resultJson !== "object" || Array.isArray(resultJson)) {
+    return false;
+  }
+
+  return ["summary", "result", "message", "nextAction"]
+    .map((key) => readCommentText(resultJson[key]))
+    .filter((value): value is string => Boolean(value))
+    .some((value) => FINAL_BLOCKED_DISPOSITION_RE.test(value));
 }

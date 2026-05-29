@@ -1,4 +1,5 @@
 import type { HeartbeatRunStatus, IssueStatus, RunLivenessState } from "@paperclipai/shared";
+import { declaresFinalBlockedDisposition } from "./heartbeat-run-summary.js";
 
 export type RunLivenessActionability =
   | "runnable"
@@ -153,6 +154,7 @@ export function hasUsefulOutput(input: RunLivenessClassificationInput) {
 
 export function declaredBlocker(input: RunLivenessClassificationInput) {
   if (input.issue?.status === "blocked") return true;
+  if (declaresFinalBlockedDisposition(input.resultJson)) return true;
   const actionability = classifyRunActionability(input);
   return actionability === "blocked_external" || actionability === "approval_required";
 }

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   summarizeHeartbeatRunResultJson,
   buildHeartbeatRunIssueComment,
+  declaresFinalBlockedDisposition,
   mergeHeartbeatRunResultJson,
 } from "../services/heartbeat-run-summary.js";
 
@@ -94,5 +95,24 @@ describe("mergeHeartbeatRunResultJson", () => {
       summary: "adapter result",
       stdout: "raw stdout",
     });
+  });
+});
+
+describe("declaresFinalBlockedDisposition", () => {
+  it("accepts the explicit final blocked disposition contract", () => {
+    expect(declaresFinalBlockedDisposition({
+      summary: "Disposition finale: blocked\n\nElements manquants: acceptance criteria",
+    })).toBe(true);
+    expect(declaresFinalBlockedDisposition({
+      result: "Final disposition: `blocked` - waiting on credentials",
+    })).toBe(true);
+  });
+
+  it("rejects incidental blocker text without a final disposition", () => {
+    expect(declaresFinalBlockedDisposition({
+      summary: "The run is blocked by missing credentials.",
+    })).toBe(false);
+    expect(declaresFinalBlockedDisposition({ summary: "Disposition finale: done" })).toBe(false);
+    expect(declaresFinalBlockedDisposition({ stdout: "Disposition finale: blocked" })).toBe(false);
   });
 });
